@@ -20,8 +20,6 @@ func NewPaymentRepository(pool *pgxpool.Pool) *PaymentRepository {
 	return &PaymentRepository{pool: pool}
 }
 
-// CreateIdempotent retorna (payment, created, err).
-// created == true significa novo registro; created == false significa replay da mesma chave.
 func (r *PaymentRepository) CreateIdempotent(ctx context.Context, p *domain.Payment) (*domain.Payment, bool, error) {
 	query := `
 		INSERT INTO payments (

@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package payflow.v1;
+
+option go_package = "github.com/SvRafael/payflow/gen/payment/v1;paymentv1";
+
+service PaymentService {
+  rpc CreatePayment (CreatePaymentRequest) returns (CreatePaymentResponse);
+  rpc GetPayment (GetPaymentRequest) returns (GetPaymentResponse);
+}
+
+message CreatePaymentRequest {
+  string idempotency_key = 1;
+  int64 amount_cents = 2;
+  string currency = 3;
+  string webhook_url = 4;
+}
+
+message Payment {
+  string id = 1;
+  string idempotency_key = 2;
+  int64 amount_cents = 3;
+  string currency = 4;
+  string status = 5;
+  string webhook_url = 6;
+  string created_at = 7;
+  string updated_at = 8;
+}
+
+message CreatePaymentResponse {
+  Payment payment = 1;
+  bool created = 2;
+}
+
+message GetPaymentRequest {
+  string id = 1;
+}
+
+message GetPaymentResponse {
+  Payment payment = 1;
+}
