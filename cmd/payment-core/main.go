@@ -12,6 +12,7 @@ import (
 
 	paymentv1 "github.com/SvRafael/payflow/gen/payment/v1"
 	"github.com/SvRafael/payflow/internal/domain"
+	"github.com/SvRafael/payflow/internal/messaging"
 	"github.com/SvRafael/payflow/internal/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -21,7 +22,8 @@ import (
 
 type paymentServer struct {
 	paymentv1.UnimplementedPaymentServiceServer
-	repo *repository.PaymentRepository
+	repo     *repository.PaymentRepository
+	producer *messaging.PaymentProducer
 }
 
 func (s *paymentServer) CreatePayment(ctx context.Context, req *paymentv1.CreatePaymentRequest) (*paymentv1.CreatePaymentResponse, error) {
@@ -33,6 +35,18 @@ func (s *paymentServer) CreatePayment(ctx context.Context, req *paymentv1.Create
 	saved, created, err := s.repo.CreateIdempotent(ctx, p)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to create payment: %v", err)
+	}
+
+	if created && s.producer != nil {
+		_ = s.producer.PublishPaymentCreated(ctx, messaging.PaymentEvent{
+			EventType:      "payment.created",
+			PaymentID:      saved.ID.String(),
+			IdempotencyKey: saved.IdempotencyKey,
+			AmountCents:    saved.AmountCents,
+			Currency:       saved.Currency,
+			Status:         saved.Status,
+			OccurredAt:     saved.CreatedAt.UTC().Format(time.RFC3339),
+		})
 	}
 
 	return &paymentv1.CreatePaymentResponse{
