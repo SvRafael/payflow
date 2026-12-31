@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/SvRafael/payflow/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -68,5 +69,35 @@ func (r *PaymentRepository) FindByIdempotencyKey(ctx context.Context, key string
 	if err != nil {
 		return nil, err
 	}
+	return &p, nil
+}
+
+var ErrPaymentNotFound = errors.New("payment not found")
+
+func (r *PaymentRepository) FindByID(ctx context.Context, id string) (*domain.Payment, error) {
+	const query = `
+		SELECT id, idempotency_key, amount_cents, currency, webhook_url, status, created_at, updated_at
+		FROM payments
+		WHERE id = $1
+	`
+
+	var p domain.Payment
+	err := r.pool.QueryRow(ctx, query, id).Scan(
+		&p.ID,
+		&p.IdempotencyKey,
+		&p.AmountCents,
+		&p.Currency,
+		&p.WebhookURL,
+		&p.Status,
+		&p.CreatedAt,
+		&p.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrPaymentNotFound
+		}
+		return nil, fmt.Errorf("find payment by id: %w", err)
+	}
+
 	return &p, nil
 }

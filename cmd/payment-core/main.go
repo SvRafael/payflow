@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,7 +39,7 @@ func (s *paymentServer) CreatePayment(ctx context.Context, req *paymentv1.Create
 	}
 
 	if created && s.producer != nil {
-		_ = s.producer.PublishPaymentCreated(ctx, messaging.PaymentEvent{
+		if pubErr := s.producer.PublishPaymentCreated(ctx, messaging.PaymentEvent{
 			EventType:      "payment.created",
 			PaymentID:      saved.ID.String(),
 			IdempotencyKey: saved.IdempotencyKey,
@@ -46,7 +47,9 @@ func (s *paymentServer) CreatePayment(ctx context.Context, req *paymentv1.Create
 			Currency:       saved.Currency,
 			Status:         saved.Status,
 			OccurredAt:     saved.CreatedAt.UTC().Format(time.RFC3339),
-		})
+		}); pubErr != nil {
+			log.Printf("kafka publish error: %v", pubErr)
+		}
 	}
 
 	return &paymentv1.CreatePaymentResponse{
@@ -60,8 +63,17 @@ func (s *paymentServer) GetPayment(ctx context.Context, req *paymentv1.GetPaymen
 		return nil, status.Error(codes.InvalidArgument, "id is required")
 	}
 
-	// Para a Aula 4/5 podemos adicionar FindByID no repository; por ora deixamos explícito o contrato.
-	return nil, status.Error(codes.Unimplemented, "GetPayment will be wired with FindByID")
+	payment, err := s.repo.FindByID(ctx, req.GetId())
+	if err != nil {
+		if errors.Is(err, repository.ErrPaymentNotFound) {
+			return nil, status.Error(codes.NotFound, "payment not found")
+		}
+		return nil, status.Errorf(codes.Internal, "failed to get payment: %v", err)
+	}
+
+	return &paymentv1.GetPaymentResponse{
+		Payment: toProtoPayment(payment),
+	}, nil
 }
 
 func toProtoPayment(p *domain.Payment) *paymentv1.Payment {
@@ -80,11 +92,19 @@ func toProtoPayment(p *domain.Payment) *paymentv1.Payment {
 func main() {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgres://postgres:postgrespassword@localhost:5432/payflow?sslmode=disable"
+		dbURL = "postgres://postgres:postgrespassword@127.0.0.1:55432/payflow?sslmode=disable"
 	}
 	grpcAddr := os.Getenv("GRPC_ADDR")
 	if grpcAddr == "" {
 		grpcAddr = ":50051"
+	}
+	kafkaBrokers := os.Getenv("KAFKA_BROKERS")
+	if kafkaBrokers == "" {
+		kafkaBrokers = "127.0.0.1:9092"
+	}
+	kafkaTopic := os.Getenv("KAFKA_TOPIC")
+	if kafkaTopic == "" {
+		kafkaTopic = "payments.events"
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -96,6 +116,13 @@ func main() {
 	}
 	defer pool.Close()
 
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatalf("postgres ping error: %v", err)
+	}
+
+	producer := messaging.NewPaymentProducer(strings.Split(kafkaBrokers, ","), kafkaTopic)
+	defer producer.Close()
+
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
 		log.Fatalf("listen error: %v", err)
@@ -103,7 +130,8 @@ func main() {
 
 	grpcServer := grpc.NewServer()
 	paymentv1.RegisterPaymentServiceServer(grpcServer, &paymentServer{
-		repo: repository.NewPaymentRepository(pool),
+		repo:     repository.NewPaymentRepository(pool),
+		producer: producer,
 	})
 
 	go func() {
