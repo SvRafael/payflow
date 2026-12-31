@@ -1,0 +1,31 @@
+# Binários compilados em Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Arquivos de teste e cobertura
+*.test
+*.out
+coverage.txt
+
+# Variáveis de ambiente
+.env
+.env.*
+!.env.example
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Docker / dados locais
+pgdata/
